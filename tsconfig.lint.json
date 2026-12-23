@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig",
+  "include": ["src", "test", "scripts"],
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "types": ["node"]
+  }
+}
