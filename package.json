@@ -1,6 +1,6 @@
 {
   "name": "@gmod/genbank",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "packageManager": "pnpm@11.15.1",
   "description": "A GenBank flat file parser: records, feature tables, INSDC locations and sequence",
   "license": "MIT",
