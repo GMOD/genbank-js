@@ -13,6 +13,8 @@ gives an empty array.
 | `featureLines`        | `string[]` | the feature table's lines, for `parseFeatureTable` |
 | `sequenceLines`       | `string[]` | the `ORIGIN` lines, for `recordSequence`           |
 
+- A `VERSION` that does not start with the record's `ACCESSION`, as Ensembl's
+  `IR64-1-1`, or is Geneious's internal `urn.local...`, does not name it.
 - A name a file repeats takes `_2`, `_3` in file order, so `refName` is unique
   within the file. SnapGene names every export `Exported`.
 - Prokka writes a contig name too long for its column straight into the length,
@@ -38,7 +40,8 @@ The table's entries, flat and in file order.
 
 - A qualifier with no value, such as `/pseudo`, has the value `'true'`.
 - Values wrapped over several lines join with a space, and `/translation` with
-  none. A doubled quote inside a quoted value reads as one quote.
+  none, as does a value cut inside a word at column 80, as Biopython writes. A
+  doubled quote inside a quoted value reads as one quote.
 
 ## `featureSpans(entry, refName: string, length: number, circular: boolean): Span[]`
 
@@ -62,7 +65,9 @@ contiguous.
 The spans of an INSDC location such as `complement(join(10..20,30..>40))`, in
 transcription order, so a minus-strand feature's spans descend.
 
-- Partial markers (`<`, `>`) are dropped.
+- A location with a part that does not read, such as the obsolete `one-of()`,
+  gives an empty array.
+- Partial markers (`<`, `>`) are dropped. They are in the entry's `location`.
 - `40^41`, a site between two bases, covers both. `102.110`, one base somewhere
   in a range, covers the range.
 - `gap()` is skipped, and so is a span on another entry (`J00194.1:100..202`). A
@@ -71,5 +76,7 @@ transcription order, so a minus-strand feature's spans descend.
 ## `placeSpans(spans: Span[], length: number, wraps: boolean): Span[]`
 
 Merges abutting spans, and when `wraps`, carries the spans after a circular
-origin past `length`. It wraps at most once, and only when that shortens the
-feature. A feature with spans on both strands is returned as written.
+origin past `length`. It wraps at most once, and only when the spans meet at the
+origin, `join(a..length,1..b)`, or that shortens the feature. When not `wraps`,
+a span written end first, `901..200`, is cut into `901..length` and `1..200`. A
+feature with spans on both strands is returned as written.

@@ -41,6 +41,17 @@ test.each([
     'join(10..20, 30..40)',
     [plus(9, 20), plus(29, 40)],
   ],
+  [
+    'a remote accession with a hyphen or a pipe is skipped',
+    'join(10..20,contig-1:1..5,VPaI-7|72:1..5,30..40)',
+    [plus(9, 20), plus(29, 40)],
+  ],
+  [
+    'an obsolete one-of() part drops the whole location',
+    'join(1..5,one-of(10,20)..30,50..60)',
+    [],
+  ],
+  ['text after the location drops it', '1..5junk', []],
 ])('%s: %s', (_, location, expected) => {
   expect(parseLocation(location)).toEqual(expected)
 })
@@ -67,6 +78,30 @@ describe('placeSpans', () => {
         true,
       ),
     ).toEqual([minus(16023, 17145)])
+  })
+
+  // NC_003977.2, hepatitis B, whose pregenomic RNA NCBI's GFF3 has at 1820..5114
+  test('a join meeting at the origin wraps though longer than the circle', () => {
+    expect(
+      placeSpans(parseLocation('join(1820..3182,1..1932)'), 3182, true),
+    ).toEqual([plus(1819, 5114)])
+    expect(
+      placeSpans(
+        parseLocation('complement(join(501..1000,1..500))'),
+        1000,
+        true,
+      ),
+    ).toEqual([minus(500, 1500)])
+  })
+
+  test('a span written end first is cut at the end of a linear record', () => {
+    expect(placeSpans(parseLocation('8569..276'), 8596, false)).toEqual([
+      plus(8568, 8596),
+      plus(0, 276),
+    ])
+    expect(
+      placeSpans(parseLocation('complement(8569..276)'), 8596, false),
+    ).toEqual([minus(0, 276), minus(8568, 8596)])
   })
 
   test('a site between the last base and the first wraps', () => {
