@@ -66,15 +66,32 @@ function splitRunTogether({ runTogether, ...record }: ParsedRecord) {
 
 function uniquelyNamed(records: GenbankRecord[]) {
   const taken = new Set<string>()
+  const next = new Map<string, number>()
   for (const record of records) {
     let name = record.refName
-    for (let n = 2; taken.has(name); n++) {
+    let n = next.get(name) ?? 2
+    for (; taken.has(name); n++) {
       name = `${record.refName}_${String(n)}`
     }
+    next.set(record.refName, n)
     taken.add(name)
     record.refName = name
   }
   return records
+}
+
+/**
+ * Whether `VERSION` names the record. Geneious writes an internal
+ * `urn.local...j6-83tb8rk` there, and Ensembl a run-together `IR64-1-1` that does
+ * not start with its accession.
+ */
+function isName(version: string, accession: string) {
+  return (
+    version !== '' &&
+    version !== '.' &&
+    !version.startsWith('urn.') &&
+    version.startsWith(accession)
+  )
 }
 
 /**
@@ -85,11 +102,13 @@ export function parseRecords(text: string) {
   const records: ParsedRecord[] = []
   let record: ParsedRecord | undefined
   let section: 'header' | 'features' | 'origin' = 'header'
+  let accession = ''
   for (const line of text.split(/\r?\n/).filter(l => l.trim() !== '')) {
     if (line.startsWith('LOCUS')) {
       record = readLocus(line)
       records.push(record)
       section = 'header'
+      accession = ''
     } else if (record) {
       if (line.startsWith('//')) {
         record = undefined
@@ -101,9 +120,11 @@ export function parseRecords(text: string) {
         record.sequenceLines.push(line)
       } else if (section === 'features' && line.startsWith(' ')) {
         record.featureLines.push(line)
+      } else if (line.startsWith('ACCESSION')) {
+        accession = (line.split(/\s+/)[1] ?? '').replace(/^\.$/, '')
       } else if (line.startsWith('VERSION')) {
-        const version = line.split(/\s+/)[1]
-        if (version && version !== '.') {
+        const version = line.split(/\s+/)[1] ?? ''
+        if (isName(version, accession)) {
           record.refName = version
         }
       } else {
@@ -138,7 +159,19 @@ interface Qualifier {
   raw: string
 }
 
-const FEATURE_START = /^ {5}(\S+)\s+(\S.*)$/
+interface RawEntry {
+  key: string
+  location: string
+  qualifiers: Qualifier[]
+}
+
+// Benchling writes a key with spaces in it: `DNA binding domain      2344..2532`
+const FEATURE_START =
+  /^ {5}(\S.*?)\s+((?:complement|join|order|bond)\(.*|\S+)\s*$/
+
+// Biopython, which antiSMASH writes with, cuts a long word at exactly 80 columns.
+// NCBI stops at 79, and JBrowse's export leaves a long word whole, past 80.
+const CUT_LINE = 80
 
 function isOpenQuote(raw: string) {
   return raw.startsWith('"') && raw.split('"').length % 2 === 0
@@ -152,7 +185,18 @@ function qualifierValue(raw: string) {
     : raw
 }
 
-function collect(key: string, location: string, qualifiers: Qualifier[]) {
+/**
+ * What rejoins a wrapped value: a space, but nothing in a `/translation` or
+ * after a line Biopython cut inside a word, as it does antiSMASH's peptides.
+ */
+function separator(name: string, previous: string) {
+  return name === 'translation' ||
+    (previous.trimEnd().length === CUT_LINE && !/\s/.test(previous.trim()))
+    ? ''
+    : ' '
+}
+
+function collect({ key, location, qualifiers }: RawEntry): FeatureEntry {
   const map = new Map<string, string[]>()
   for (const { name, raw } of qualifiers) {
     const values = map.get(name) ?? []
@@ -164,23 +208,17 @@ function collect(key: string, location: string, qualifiers: Qualifier[]) {
 
 /**
  * A FEATURES table's entries. Wrapped values join with a space, `/translation`
- * with none.
+ * and a value cut inside a word with none.
  */
 export function parseFeatureTable(lines: string[]) {
-  const entries: FeatureEntry[] = []
-  let current:
-    { key: string; location: string; qualifiers: Qualifier[] } | undefined
-  const flush = () => {
-    if (current) {
-      entries.push(collect(current.key, current.location, current.qualifiers))
-    }
-  }
+  const entries: RawEntry[] = []
+  let previous = ''
   for (const line of lines) {
+    const current = entries.at(-1)
     const start = line[5] === ' ' ? undefined : FEATURE_START.exec(line)
     if (start) {
-      flush()
       const [, key = '', location = ''] = start
-      current = { key, location: location.trim(), qualifiers: [] }
+      entries.push({ key, location: location.trim(), qualifiers: [] })
     } else if (current) {
       const body = line.trim()
       const last = current.qualifiers.at(-1)
@@ -192,12 +230,12 @@ export function parseFeatureTable(lines: string[]) {
             : { name: body.slice(1, eq), raw: body.slice(eq + 1) },
         )
       } else if (last) {
-        last.raw += last.name === 'translation' ? body : ` ${body}`
+        last.raw += `${separator(last.name, previous)}${body}`
       } else {
         current.location += body
       }
     }
+    previous = line
   }
-  flush()
-  return entries
+  return entries.map(collect)
 }

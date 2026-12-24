@@ -46,6 +46,34 @@ describe('records', () => {
     ])
   })
 
+  test('a suffix a file already uses is passed over', () => {
+    const text = ['a', 'a_2', 'a', 'a']
+      .map(name => `LOCUS       ${name}  10 bp    DNA     linear\n//\n`)
+      .join('')
+    expect(parseRecords(text).map(r => r.refName)).toEqual([
+      'a',
+      'a_2',
+      'a_3',
+      'a_4',
+    ])
+  })
+
+  test.each([
+    ['Geneious', 'urn.local...j6-83tb8rk', 'urn.local...j6-83tb8rk', 'chr'],
+    ['Ensembl', 'chromosome:R64-1-1:I:1:230218:1', 'IR64-1-1', 'chr'],
+    ['SnapGene', '.', '.', 'chr'],
+    ['JBrowse export', 'a_long_contig.1', 'a_long_contig.1', 'a_long_contig.1'],
+    ['a VERSION with no ACCESSION', '', 'x.1', 'x.1'],
+  ])(
+    '%s: VERSION names a record only as its accession',
+    (_, acc, version, name) => {
+      const [record] = parseRecords(
+        `LOCUS       chr  10 bp    DNA     linear\nACCESSION   ${acc}\nVERSION     ${version}\n//\n`,
+      )
+      expect(record?.refName).toBe(name)
+    },
+  )
+
   test('text with no LOCUS line has no records', () => {
     expect(parseRecords('>chr1\nACGT\n')).toEqual([])
   })
@@ -136,6 +164,53 @@ describe('feature table', () => {
       '                     /or"',
     ])
     expect([...entry!.qualifiers]).toEqual([['note', ['either /or']]])
+  })
+
+  test('a key with spaces in it, as Benchling writes', () => {
+    const entries = parseFeatureTable([
+      '     DNA binding domain      2344..2532',
+      '     Peptide Si Purification 3352..3408',
+      '     Exon 2     complement(join(1..5, 7..9))',
+    ])
+    expect(entries.map(e => [e.key, e.location])).toEqual([
+      ['DNA binding domain', '2344..2532'],
+      ['Peptide Si Purification', '3352..3408'],
+      ['Exon 2', 'complement(join(1..5, 7..9))'],
+    ])
+  })
+
+  test('a peptide antiSMASH cut inside a word joins with no space', () => {
+    const [entry] = parseFeatureTable([
+      '     CDS             1..9',
+      '                     /leader_sequence="MGNNEEYFIDVNDLSIDVFDVVEQGGAVTALTADHGMPEVG',
+      '                     A"',
+    ])
+    expect(entry?.qualifiers.get('leader_sequence')).toEqual([
+      'MGNNEEYFIDVNDLSIDVFDVVEQGGAVTALTADHGMPEVGA',
+    ])
+  })
+
+  test('a word left whole past the line width keeps the space after it', () => {
+    const url = `https://example.org/${'a'.repeat(90)}`
+    const [entry] = parseFeatureTable([
+      '     gene            1..9',
+      '                     /note="see',
+      `                     ${url}`,
+      '                     for more"',
+    ])
+    expect(entry?.qualifiers.get('note')).toEqual([`see ${url} for more`])
+  })
+
+  // NC_000913.3's fmt
+  test('a word that fills an NCBI line keeps the space after it', () => {
+    const [entry] = parseFeatureTable([
+      '     CDS             1..9',
+      '                     /product="10-formyltetrahydrofolate:L-methionyl-tRNA(fMet)',
+      '                     N-formyltransferase"',
+    ])
+    expect(entry?.qualifiers.get('product')).toEqual([
+      '10-formyltetrahydrofolate:L-methionyl-tRNA(fMet) N-formyltransferase',
+    ])
   })
 
   test('a location wrapped over lines is joined, past a blank line', () => {
